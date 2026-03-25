@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Safety Compliance System</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/socket.io@4.6.0/client-dist/socket.io.min.js"></script>
+<style>
+  :root {
+    --bg:     #0f1117;
+    --card:   #1a1d27;
+    --border: #2a2d3a;
+    --text:   #e2e8f0;
+    --muted:  #8892a4;
+    --green:  #22c55e;
+    --orange: #f97316;
+    --red:    #ef4444;
+    --blue:   #3b82f6;
+    --purple: #8b5cf6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; }
+
+  /* ── Top nav ── */
+  nav {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky; top: 0; z-index: 100;
+  }
+  nav .logo { font-size: 18px; font-weight: 700; letter-spacing: -.3px; }
+  nav .logo span { color: var(--blue); }
+  #connection-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--red); transition: background .3s;
+  }
+  #connection-dot.live { background: var(--green); }
+
+  /* ── Layout ── */
+  .page { display: grid; grid-template-columns: 1fr 380px; gap: 20px; padding: 20px; max-width: 1400px; margin: 0 auto; }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+  }
+  .card-title { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 14px; }
+
+  /* ── KPI row ── */
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; }
+  .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .kpi-value { font-size: 28px; font-weight: 700; line-height: 1; }
+  .kpi-value.green  { color: var(--green); }
+  .kpi-value.orange { color: var(--orange); }
+  .kpi-value.red    { color: var(--red); }
+  .kpi-value.blue   { color: var(--blue); }
+
+  /* ── Video feed ── */
+  .video-wrapper {
+    position: relative; background: #000; border-radius: 10px; overflow: hidden;
+    aspect-ratio: 4/3;
+  }
+  .video-wrapper img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .alert-banner {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    background: rgba(239,68,68,.9); color: #fff;
+    padding: 10px 16px; font-size: 14px; font-weight: 600;
+    transform: translateY(100%); transition: transform .3s;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .alert-banner.show { transform: translateY(0); }
+
+  /* ── Charts ── */
+  .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
+  .chart-container { position: relative; height: 200px; }
+
+  /* ── Event log ── */
+  .event-log { max-height: 320px; overflow-y: auto; }
+  .event-log::-webkit-scrollbar { width: 4px; }
+  .event-log::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  .event-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 0; border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .event-item:last-child { border-bottom: none; }
+  .event-badge {
+    padding: 3px 9px; border-radius: 20px; font-size: 11px; font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge-proper   { background: rgba(34,197,94,.15);  color: var(--green); }
+  .badge-improper { background: rgba(249,115,22,.15); color: var(--orange); }
+  .badge-no-mask  { background: rgba(239,68,68,.15);  color: var(--red); }
+  .event-person   { flex: 1; color: var(--text); }
+  .event-time     { color: var(--muted); font-size: 11px; }
+
+  /* ── Register panel ── */
+  .register-form { display: flex; flex-direction: column; gap: 10px; }
+  .register-form input[type=text] {
+    background: var(--bg); border: 1px solid var(--border);
+    color: var(--text); padding: 9px 12px; border-radius: 8px; font-size: 14px;
+  }
+  .register-form input[type=file] { font-size: 13px; color: var(--muted); }
+  .btn {
+    background: var(--blue); color: #fff; border: none;
+    padding: 10px 18px; border-radius: 8px; cursor: pointer; font-size: 14px; font-weight: 600;
+    transition: opacity .2s;
+  }
+  .btn:hover { opacity: .85; }
+  .btn.success { background: var(--green); }
+  #register-status { font-size: 12px; min-height: 18px; }
+
+  /* ── Right sidebar ── */
+  .sidebar { display: flex; flex-direction: column; gap: 16px; }
+
+  /* ── Compliance ring ── */
+  .ring-wrapper { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  #compliance-ring { width: 120px; height: 120px; }
+  #ring-label { font-size: 26px; font-weight: 700; }
+
+  /* ── Person table ── */
+  .person-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .person-table th { color: var(--muted); text-align: left; padding-bottom: 8px; font-weight: 500; font-size: 11px; }
+  .person-table td { padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .person-table tr:last-child td { border-bottom: none; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="logo">Smart <span>Safety</span> System</div>
+  <div style="display:flex;align-items:center;gap:8px">
+    <span id="connection-dot"></span>
+    <span id="connection-label" style="font-size:12px;color:var(--muted)">Connecting…</span>
+  </div>
+</nav>
+
+<div class="page">
+
+  <!-- ── LEFT COLUMN ── -->
+  <div>
+
+    <!-- KPI Row -->
+    <div class="kpi-row">
+      <div class="kpi">
+        <div class="kpi-label">Compliance Rate</div>
+        <div class="kpi-value blue" id="kpi-compliance">—%</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Proper Mask</div>
+        <div class="kpi-value green" id="kpi-proper">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Improper Mask</div>
+        <div class="kpi-value orange" id="kpi-improper">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">No Mask</div>
+        <div class="kpi-value red" id="kpi-nomask">0</div>
+      </div>
+    </div>
+
+    <!-- Live feed -->
+    <div class="card">
+      <div class="card-title">Live Camera Feed</div>
+      <div class="video-wrapper">
+        <img src="/video_feed" alt="Live feed">
+        <div class="alert-banner" id="alert-banner">
+          ⚠️ <span id="alert-text">Violation detected</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="chart-row">
+      <div class="card">
+        <div class="card-title">Hourly compliance</div>
+        <div class="chart-container"><canvas id="chart-hourly"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-title">Detection breakdown</div>
+        <div class="chart-container"><canvas id="chart-donut"></canvas></div>
+      </div>
+    </div>
+
+    <!-- Event log -->
+    <div class="card" style="margin-top:16px">
+      <div class="card-title">Live event log</div>
+      <div class="event-log" id="event-log"></div>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT SIDEBAR ── -->
+  <div class="sidebar">
+
+    <!-- Compliance ring -->
+    <div class="card" style="text-align:center">
+      <div class="card-title">Overall compliance</div>
+      <div class="ring-wrapper">
+        <canvas id="compliance-ring"></canvas>
+        <div id="ring-label">—%</div>
+        <div style="font-size:12px;color:var(--muted)">Last 5 minutes</div>
+      </div>
+    </div>
+
+    <!-- Person violations -->
+    <div class="card">
+      <div class="card-title">Per-person summary</div>
+      <table class="person-table">
+        <thead><tr><th>Person</th><th>Total</th><th>Violations</th></tr></thead>
+        <tbody id="person-tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- Register face -->
+    <div class="card">
+      <div class="card-title">Register new face</div>
+      <div class="register-form">
+        <input type="text" id="reg-name" placeholder="Full name">
+        <input type="file" id="reg-image" accept="image/*">
+        <button class="btn" onclick="registerFace()">Register</button>
+        <div id="register-status"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+// ── Socket.IO ──────────────────────────────────────────────────
+const socket = io();
+const dot    = document.getElementById('connection-dot');
+const connLbl = document.getElementById('connection-label');
+
+socket.on('connect',    () => { dot.classList.add('live'); connLbl.textContent = 'Live'; });
+socket.on('disconnect', () => { dot.classList.remove('live'); connLbl.textContent = 'Disconnected'; });
+
+let alertTimer = null;
+socket.on('alert', d => {
+  const banner = document.getElementById('alert-banner');
+  document.getElementById('alert-text').textContent = `${d.person} — ${d.label}`;
+  banner.classList.add('show');
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(() => banner.classList.remove('show'), 4000);
+});
+
+socket.on('detection', d => {
+  addEvent(d);
+  updateDonut(d.label);
+});
+
+socket.on('stats', d => updateKPIs(d));
+
+// ── KPIs ───────────────────────────────────────────────────────
+function updateKPIs(d) {
+  document.getElementById('kpi-compliance').textContent = d.compliance_pct + '%';
+  document.getElementById('kpi-proper').textContent     = d.proper   || 0;
+  document.getElementById('kpi-improper').textContent   = d.improper || 0;
+  document.getElementById('kpi-nomask').textContent     = d.no_mask  || 0;
+  updateRing(d.compliance_pct);
+}
+
+// ── Compliance ring ────────────────────────────────────────────
+const ringCtx = document.getElementById('compliance-ring').getContext('2d');
+const ringChart = new Chart(ringCtx, {
+  type: 'doughnut',
+  data: { datasets: [{ data: [0, 100], backgroundColor: ['#3b82f6','#1a1d27'], borderWidth: 0 }] },
+  options: { cutout: '78%', plugins: { legend: { display: false }, tooltip: { enabled: false } }, animation: { duration: 400 } }
+});
+function updateRing(pct) {
+  ringChart.data.datasets[0].data = [pct, 100 - pct];
+  ringChart.data.datasets[0].backgroundColor[0] = pct >= 80 ? '#22c55e' : pct >= 50 ? '#f97316' : '#ef4444';
+  ringChart.update();
+  document.getElementById('ring-label').textContent = pct + '%';
+}
+
+// ── Donut chart ────────────────────────────────────────────────
+let donutCounts = [0, 0, 0];
+const donutCtx = document.getElementById('chart-donut').getContext('2d');
+const donutChart = new Chart(donutCtx, {
+  type: 'doughnut',
+  data: {
+    labels: ['Proper Mask', 'Improper Mask', 'No Mask'],
+    datasets: [{ data: [1, 0, 0], backgroundColor: ['#22c55e','#f97316','#ef4444'], borderWidth: 0 }]
+  },
+  options: { plugins: { legend: { position: 'bottom', labels: { color: '#8892a4', font: { size: 12 } } } }, animation: { duration: 300 } }
+});
+function updateDonut(label) {
+  if (label === 'Proper Mask')   donutCounts[0]++;
+  if (label === 'Improper Mask') donutCounts[1]++;
+  if (label === 'No Mask')       donutCounts[2]++;
+  donutChart.data.datasets[0].data = donutCounts;
+  donutChart.update();
+}
+
+// ── Hourly chart ───────────────────────────────────────────────
+const hourlyCtx = document.getElementById('chart-hourly').getContext('2d');
+const hourlyChart = new Chart(hourlyCtx, {
+  type: 'bar',
+  data: { labels: [], datasets: [{
+    label: 'Compliance %', data: [],
+    backgroundColor: 'rgba(59,130,246,.6)', borderColor: '#3b82f6', borderWidth: 1, borderRadius: 4
+  }]},
+  options: {
+    scales: {
+      y: { min: 0, max: 100, ticks: { color: '#8892a4' }, grid: { color: '#2a2d3a' } },
+      x: { ticks: { color: '#8892a4' }, grid: { color: '#2a2d3a' } }
+    },
+    plugins: { legend: { display: false } },
+    animation: { duration: 400 }
+  }
+});
+function loadHourly() {
+  fetch('/api/hourly').then(r => r.json()).then(rows => {
+    hourlyChart.data.labels = rows.map(r => r.hour + ':00');
+    hourlyChart.data.datasets[0].data = rows.map(r => r.compliance_pct);
+    hourlyChart.update();
+  });
+}
+
+// ── Event log ──────────────────────────────────────────────────
+function addEvent(d) {
+  const log   = document.getElementById('event-log');
+  const div   = document.createElement('div');
+  div.className = 'event-item';
+  const badgeClass = d.label === 'Proper Mask' ? 'badge-proper' : d.label === 'Improper Mask' ? 'badge-improper' : 'badge-no-mask';
+  div.innerHTML = `
+    <span class="event-badge ${badgeClass}">${d.label}</span>
+    <span class="event-person">${d.person}</span>
+    <span style="font-size:11px;color:var(--muted)">${Math.round(d.confidence*100)}%</span>
+    <span class="event-time">${d.timestamp}</span>
+  `;
+  log.prepend(div);
+  if (log.children.length > 60) log.lastElementChild.remove();
+}
+
+function loadRecentEvents() {
+  fetch('/api/events?limit=20').then(r => r.json()).then(events => {
+    events.forEach(e => addEvent({ label: e.label, person: e.person, confidence: e.confidence, timestamp: e.timestamp.slice(11, 19) }));
+  });
+}
+
+// ── Person table ───────────────────────────────────────────────
+function loadPersons() {
+  fetch('/api/persons').then(r => r.json()).then(rows => {
+    const tbody = document.getElementById('person-tbody');
+    tbody.innerHTML = rows.slice(0, 10).map(r => `
+      <tr>
+        <td>${r.person}</td>
+        <td>${r.total}</td>
+        <td style="color:${r.violations > 0 ? 'var(--red)' : 'var(--green)'}">${r.violations}</td>
+      </tr>
+    `).join('');
+  });
+}
+
+// ── Register face ──────────────────────────────────────────────
+function registerFace() {
+  const name  = document.getElementById('reg-name').value.trim();
+  const file  = document.getElementById('reg-image').files[0];
+  const status = document.getElementById('register-status');
+
+  if (!name || !file) { status.style.color = 'var(--red)'; status.textContent = 'Name and image are required.'; return; }
+
+  const fd = new FormData();
+  fd.append('name', name);
+  fd.append('image', file);
+
+  fetch('/api/register_face', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (d.status === 'ok') {
+        status.style.color = 'var(--green)';
+        status.textContent = `✓ ${name} registered successfully`;
+        document.getElementById('reg-name').value = '';
+        document.getElementById('reg-image').value = '';
+        loadPersons();
+      } else {
+        status.style.color = 'var(--red)';
+        status.textContent = d.error || 'Registration failed';
+      }
+    });
+}
+
+// ── Initial data load ──────────────────────────────────────────
+loadHourly();
+loadRecentEvents();
+loadPersons();
+setInterval(loadHourly,  30000);
+setInterval(loadPersons, 15000);
+
+fetch('/api/stats').then(r => r.json()).then(updateKPIs);
+</script>
+</body>
+</html>
