@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Smart Safety Compliance System</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/socket.io@4.6.0/client-dist/socket.io.min.js"></script>
+<script src="/static/chart.umd.min.js"></script>
+<script src="/static/socket.io.min.js"></script>
 <style>
   :root {
     --bg:     #0f1117;
@@ -131,6 +131,11 @@
   .person-table th { color: var(--muted); text-align: left; padding-bottom: 8px; font-weight: 500; font-size: 11px; }
   .person-table td { padding: 7px 0; border-bottom: 1px solid var(--border); }
   .person-table tr:last-child td { border-bottom: none; }
+  @media (max-width: 900px) {
+    .page { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .chart-row { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
@@ -182,11 +187,11 @@
     <!-- Charts -->
     <div class="chart-row">
       <div class="card">
-        <div class="card-title">Hourly compliance</div>
+        <div class="card-title">Compliance by hour today</div>
         <div class="chart-container"><canvas id="chart-hourly"></canvas></div>
       </div>
       <div class="card">
-        <div class="card-title">Detection breakdown</div>
+        <div class="card-title">Results today</div>
         <div class="chart-container"><canvas id="chart-donut"></canvas></div>
       </div>
     </div>
@@ -236,6 +241,10 @@
 </div>
 
 <script>
+// Names come from people, so they are always escaped before they go into the page.
+const safe = text => { const d = document.createElement('div'); d.textContent = text; return d.innerHTML; };
+const percent = value => value === null ? '—' : value + '%';
+
 // ── Socket.IO ──────────────────────────────────────────────────
 const socket = io();
 const dot    = document.getElementById('connection-dot');
@@ -255,14 +264,13 @@ socket.on('alert', d => {
 
 socket.on('detection', d => {
   addEvent(d);
-  updateDonut(d.label);
 });
 
 socket.on('stats', d => updateKPIs(d));
 
 // ── KPIs ───────────────────────────────────────────────────────
 function updateKPIs(d) {
-  document.getElementById('kpi-compliance').textContent = d.compliance_pct + '%';
+  document.getElementById('kpi-compliance').textContent = percent(d.compliance_pct);
   document.getElementById('kpi-proper').textContent     = d.proper   || 0;
   document.getElementById('kpi-improper').textContent   = d.improper || 0;
   document.getElementById('kpi-nomask').textContent     = d.no_mask  || 0;
@@ -277,28 +285,25 @@ const ringChart = new Chart(ringCtx, {
   options: { cutout: '78%', plugins: { legend: { display: false }, tooltip: { enabled: false } }, animation: { duration: 400 } }
 });
 function updateRing(pct) {
-  ringChart.data.datasets[0].data = [pct, 100 - pct];
+  ringChart.data.datasets[0].data = [pct ?? 0, 100 - (pct ?? 0)];
   ringChart.data.datasets[0].backgroundColor[0] = pct >= 80 ? '#22c55e' : pct >= 50 ? '#f97316' : '#ef4444';
   ringChart.update();
-  document.getElementById('ring-label').textContent = pct + '%';
+  document.getElementById('ring-label').textContent = percent(pct);
 }
 
 // ── Donut chart ────────────────────────────────────────────────
-let donutCounts = [0, 0, 0];
 const donutCtx = document.getElementById('chart-donut').getContext('2d');
 const donutChart = new Chart(donutCtx, {
   type: 'doughnut',
   data: {
     labels: ['Proper Mask', 'Improper Mask', 'No Mask'],
-    datasets: [{ data: [1, 0, 0], backgroundColor: ['#22c55e','#f97316','#ef4444'], borderWidth: 0 }]
+    datasets: [{ data: [0, 0, 0], backgroundColor: ['#22c55e','#f97316','#ef4444'], borderWidth: 0 }]
   },
   options: { plugins: { legend: { position: 'bottom', labels: { color: '#8892a4', font: { size: 12 } } } }, animation: { duration: 300 } }
 });
-function updateDonut(label) {
-  if (label === 'Proper Mask')   donutCounts[0]++;
-  if (label === 'Improper Mask') donutCounts[1]++;
-  if (label === 'No Mask')       donutCounts[2]++;
-  donutChart.data.datasets[0].data = donutCounts;
+function updateDonut(rows) {
+  const sum = key => rows.reduce((total, row) => total + row[key], 0);
+  donutChart.data.datasets[0].data = [sum('proper'), sum('improper'), sum('no_mask')];
   donutChart.update();
 }
 
@@ -324,6 +329,7 @@ function loadHourly() {
     hourlyChart.data.labels = rows.map(r => r.hour + ':00');
     hourlyChart.data.datasets[0].data = rows.map(r => r.compliance_pct);
     hourlyChart.update();
+    updateDonut(rows);
   });
 }
 
@@ -335,7 +341,7 @@ function addEvent(d) {
   const badgeClass = d.label === 'Proper Mask' ? 'badge-proper' : d.label === 'Improper Mask' ? 'badge-improper' : 'badge-no-mask';
   div.innerHTML = `
     <span class="event-badge ${badgeClass}">${d.label}</span>
-    <span class="event-person">${d.person}</span>
+    <span class="event-person">${safe(d.person)}</span>
     <span style="font-size:11px;color:var(--muted)">${Math.round(d.confidence*100)}%</span>
     <span class="event-time">${d.timestamp}</span>
   `;
@@ -345,7 +351,7 @@ function addEvent(d) {
 
 function loadRecentEvents() {
   fetch('/api/events?limit=20').then(r => r.json()).then(events => {
-    events.forEach(e => addEvent({ label: e.label, person: e.person, confidence: e.confidence, timestamp: e.timestamp.slice(11, 19) }));
+    events.reverse().forEach(e => addEvent({ label: e.label, person: e.person, confidence: e.confidence, timestamp: e.timestamp.slice(11, 19) }));
   });
 }
 
@@ -355,7 +361,7 @@ function loadPersons() {
     const tbody = document.getElementById('person-tbody');
     tbody.innerHTML = rows.slice(0, 10).map(r => `
       <tr>
-        <td>${r.person}</td>
+        <td>${safe(r.person)}</td>
         <td>${r.total}</td>
         <td style="color:${r.violations > 0 ? 'var(--red)' : 'var(--green)'}">${r.violations}</td>
       </tr>
@@ -388,7 +394,8 @@ function registerFace() {
         status.style.color = 'var(--red)';
         status.textContent = d.error || 'Registration failed';
       }
-    });
+    })
+    .catch(() => { status.style.color = 'var(--red)'; status.textContent = 'The server did not answer. Try again.'; });
 }
 
 // ── Initial data load ──────────────────────────────────────────

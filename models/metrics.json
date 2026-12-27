@@ -1,0 +1,36 @@
+{
+  "train_faces": 1433,
+  "validation_faces": 337,
+  "test_faces": 482,
+  "accuracy": 0.95,
+  "macro_f1": 0.807,
+  "f1": {
+    "No Mask": 0.917,
+    "Improper Mask": 0.526,
+    "Proper Mask": 0.976
+  },
+  "confusion_matrix": {
+    "rows_are_true": [
+      "No Mask",
+      "Improper Mask",
+      "Proper Mask"
+    ],
+    "values": [
+      [
+        61,
+        4,
+        5
+      ],
+      [
+        1,
+        10,
+        6
+      ],
+      [
+        1,
+        7,
+        387
+      ]
+    ]
+  }
+}
